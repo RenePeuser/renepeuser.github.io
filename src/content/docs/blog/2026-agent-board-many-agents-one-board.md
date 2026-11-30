@@ -1,7 +1,7 @@
 ---
 title: Many coding agents, one board — why I built a developer agent board
 date: 2026-11-30
-draft: true
+draft: false
 authors: rene
 tags: [ai, coding-agents, claude-code, git, dotnet, aspnetcore, react]
 excerpt: One coding agent in a terminal is a joy. Three of them in parallel means three terminals, one shared checkout, questions buried in scrollback and pull requests nobody really checked. A tour of the developer agent board I built against that, with one branch and one git worktree per task, a fixed workflow with quality gates, and a human who only gets pulled in when it matters.
