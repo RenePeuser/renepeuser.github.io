@@ -217,6 +217,21 @@ export const series = [
 		]
 	},
 	{
+		"slug": "developer-agent-board",
+		"title": "Building a developer agent board",
+		"group": "quality",
+		"icon": "laptop",
+		"description": "Several coding agents in parallel, each in its own git worktree, through a fixed workflow with quality gates, from the issue to the merged pull request.",
+		"posts": [
+			"2026-agent-board-many-agents-one-board",
+			"2026-agent-board-worktrees-and-the-orchestrator",
+			"2026-agent-board-claude-code-as-a-headless-worker",
+			"2026-agent-board-quality-gates-and-testing",
+			"2026-agent-board-from-pull-request-to-merge",
+			"2026-agent-board-autopilot-and-the-cockpit"
+		]
+	},
+	{
 		"slug": "caching-and-data",
 		"title": "Caching & data",
 		"group": "operate",
