@@ -22,6 +22,11 @@ specific workflow, a single class collects all the data that workflow needs, up 
 services injected via DI each call the same downstream services again, so one request ends up asking
 for the same data several times.
 
+And that's not only slow. **Every additional fetch can return a different state.** If the data
+changes between the first and the second read, one part of the workflow decides based on the old
+version and another part based on the new one, within the same request. Collecting the data once
+gives the whole workflow a single, consistent snapshot.
+
 ## The problem: every service is "self-sufficient"
 
 Take a typical flow: placing an order. The handler orchestrates a few services:
@@ -103,10 +108,13 @@ sequenceDiagram
 Three calls for the same customer and two for the same settings. Add a fourth service and a
 permission check, and the numbers keep growing.
 
-There's a second, less obvious problem: **consistency**. If the customer is updated between the
-first and the third read, pricing and shipping work with two different versions of the same customer
-within one request. Bugs like that almost never show up in a test, and they're very hard to
-reproduce in production.
+:::caution[The critical part: consistency]
+Repeated fetches aren't just a performance problem. If the customer is updated between the first and
+the third read, the handler checks one version, pricing calculates with a second one and shipping
+quotes for a third one, all within one request. Say the customer's tier or address changes while
+the order is being placed: the discount and the shipping cost no longer belong to the same customer.
+Bugs like that almost never show up in a test, and they're very hard to reproduce in production.
+:::
 
 ## The pattern: gather once, validate once, pass along
 
