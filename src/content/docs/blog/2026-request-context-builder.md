@@ -1,9 +1,10 @@
 ---
 title: Stop fetching the same data five times — the Request Context Builder
 date: 2026-11-23
+lastUpdated: 2026-12-04
 authors: rene
 tags: [architecture, performance, dotnet, aspnetcore]
-excerpt: Every service in a flow loads the customer "just to be safe", and a single request ends up asking the same question four times. A pattern for gathering data once, validating it once and passing it along, plus the lesson of a codebase that had the pattern and still fetched everything twice.
+excerpt: Every service in a flow loads the customer "just to be safe", and a single request ends up asking the same question four times. A pattern for gathering the data a process needs once, validating it once and passing it along, loading lazily what might not be needed at all, plus the lesson of a codebase that had the pattern and still fetched everything twice.
 ---
 
 
@@ -15,6 +16,11 @@ downstream API gets hit five times for one customer record.
 This post shows the pattern I use against that: a **Request Context Builder**, which is a flavour
 of the classic *Context Object* pattern. It also covers how that pattern can quietly fail even when
 it's already in place.
+
+You may know it under another name, such as a **DataCollector**. The idea is the same: for one
+specific workflow, a single class collects all the data that workflow needs, up front. Without it, the
+services injected via DI each call the same downstream services again, so one request ends up asking
+for the same data several times.
 
 ## The problem: every service is "self-sufficient"
 
@@ -106,19 +112,25 @@ reproduce in production.
 
 The fix is to turn it around. Services stop fetching their own data. Instead:
 
-1. A **builder** collects everything the flow needs, once, in parallel where possible.
+1. A **builder** collects all the information the processing needs, once, in parallel where possible.
 2. It **validates** the data centrally, once.
 3. It **precomputes** values that several steps need.
 4. It returns an **immutable context object**, which is passed to every step.
 
+One distinction matters here: the context holds the **data gathered for processing**, not the
+command. The command is the input and says *what* should happen. The context is everything the flow
+needs to know about the world to do it: the customer, the settings, the products, the permissions.
+The builder reads the IDs it needs from the command, but it doesn't put the command into the context.
+Steps that need the command simply get it as a parameter next to the context.
+
 ```csharp
 public sealed record OrderContext(
-    PlaceOrder Command,
     Customer Customer,
     TenantSettings Settings,
     IReadOnlyDictionary<ProductId, Product> Products,
     bool IsPrivilegedUser,
-    Lazy<Task<CreditLimit>> CreditLimit);
+    Lazy<Task<CreditLimit>> CreditLimit,
+    Lazy<Task<CarrierRates>> CarrierRates);
 ```
 
 ```csharp
@@ -127,7 +139,8 @@ public sealed class OrderContextBuilder(
     ITenantSettingsClient settings,
     ICatalogClient catalog,
     ICurrentUser currentUser,
-    ICreditClient credit)
+    ICreditClient credit,
+    ICarrierClient carriers)
 {
     public async Task<OrderContext> BuildAsync(PlaceOrder command, CancellationToken ct)
     {
@@ -145,17 +158,19 @@ public sealed class OrderContextBuilder(
         if (customer.IsBlocked)
             throw new CustomerBlockedException(customer.Id);
 
-        // 3. Expensive and only needed in some branches? Load it lazily.
+        // 3. Might not be needed at all? Load it lazily (more on that below).
         var creditLimit = new Lazy<Task<CreditLimit>>(
             () => credit.GetLimitAsync(customer.Id, ct));
+        var carrierRates = new Lazy<Task<CarrierRates>>(
+            () => carriers.GetRatesAsync(customer.ShippingAddress.Country, ct));
 
         return new OrderContext(
-            command,
             customer,
             await settingsTask,
             (await productsTask).ToDictionary(p => p.Id),
             await privilegedTask,
-            creditLimit);
+            creditLimit,
+            carrierRates);
     }
 }
 ```
@@ -165,9 +180,10 @@ The services become much simpler. Many of them don't even need to be `async` any
 ```csharp
 public sealed class PricingService : IPricingService
 {
-    public Money Calculate(OrderContext context)
+    public Money Calculate(PlaceOrder command, OrderContext context)
     {
-        // pure logic: customer tier, tenant discount rules, product prices
+        // pure logic: quantities from the command,
+        // customer tier, tenant discount rules and product prices from the context
     }
 }
 
@@ -181,9 +197,9 @@ public sealed class PlaceOrderHandler(
     {
         var context = await contextBuilder.BuildAsync(command, ct);
 
-        var price        = pricing.Calculate(context);
-        var reservation  = await stock.ReserveAsync(context, ct);
-        var shippingCost = shipping.Quote(context);
+        var price        = pricing.Calculate(command, context);
+        var reservation  = await stock.ReserveAsync(command, context, ct);
+        var shippingCost = await shipping.QuoteAsync(command, context, ct);
 
         return new OrderResult(price, reservation, shippingCost);
     }
@@ -215,6 +231,59 @@ What you get out of it:
   instead of four mocks.
 - **Less boilerplate.** The same "load customer, load settings, check permissions" block no longer
   appears in every flow.
+
+## Lazy: gather what you *might* need, pay only when you do
+
+Not every piece of information is needed on every path through a flow. There are two typical reasons:
+
+- **Branches.** The credit limit only matters when the customer pays by invoice.
+- **Caching.** A step may already have its result in a cache. Then the data it would have computed
+  that result from is never touched.
+
+Loading that data eagerly means one request, and its latency, for nothing. Wrapping it in a
+`Lazy<Task<T>>` keeps it in the context, so it's still gathered in one place and visible in the
+type, but the request only goes out when a step actually reads `.Value`.
+
+Shipping is a good example. Quotes per destination and weight class change rarely, so they're cached.
+On a cache hit, the carrier API is never called:
+
+```csharp
+public sealed class ShippingService(IShippingQuoteCache cache) : IShippingService
+{
+    public async Task<Money> QuoteAsync(
+        PlaceOrder command, OrderContext context, CancellationToken ct)
+    {
+        var destination = context.Customer.ShippingAddress;
+
+        if (cache.TryGet(destination, command.WeightClass, out var cached))
+            return cached;                                // no carrier request at all
+
+        var rates = await context.CarrierRates.Value;     // first access starts the request
+        var quote = rates.QuoteFor(destination, command.WeightClass);
+
+        cache.Set(destination, command.WeightClass, quote);
+        return quote;
+    }
+}
+```
+
+On a warm cache, most orders skip the slowest call in the whole flow. That saves requests, time and,
+with paid third-party APIs, real money.
+
+A few things worth knowing about `Lazy<Task<T>>`:
+
+- **Still only once.** With the default `LazyThreadSafetyMode.ExecutionAndPublication`, the factory
+  runs at most once. If two steps read `.Value`, they await the same task.
+- **Not parallel any more.** A lazy item starts on first access, not together with the rest. Data that
+  is almost always needed belongs in the eager, parallel part of the builder. Lazy is for data that
+  is *often not* needed.
+- **Failures are cached too.** If the task fails, every later access sees the same exception. Within
+  one request that's usually what you want; retries belong in the client, not in the context.
+- **The token is captured.** The lambda uses the request's `CancellationToken` from the builder. That's
+  fine for a request-scoped context, but don't keep the context beyond the request.
+
+The `Lazy` in the record also documents something: "this might not be needed". A reader sees at a
+glance which data is always there and which is loaded on demand.
 
 ## A lesson from production: having the pattern isn't enough
 
@@ -285,9 +354,9 @@ visible or centralize validation.
 
 ## Pitfalls
 
-**Over-fetching.** A context that loads everything any step might ever need makes the simple paths
-slower. Use `Lazy<Task<T>>` for expensive data that only some branches need, as with `CreditLimit`
-above.
+**Over-fetching.** A context that eagerly loads everything any step might ever need makes the simple
+paths slower. Use `Lazy<Task<T>>` for data that only some branches need or that a cache hit makes
+unnecessary, as with `CreditLimit` and `CarrierRates` above.
 
 **The god context.** One global `RequestContext` for the whole application quickly turns into a
 second service locator. Build **one context per flow**: `OrderContext`, `InvoiceContext`, and so on.
@@ -315,8 +384,10 @@ You can't improve what you don't count. Two cheap ways to keep this under contro
 
 - Self-sufficient services are convenient to call, and together they cause an N+1 problem across
   service boundaries.
-- Gather the data a flow needs **once**, validate it **once**, and pass it along as an
-  **immutable context**.
+- Gather the information the processing needs **once**, validate it **once**, and pass it along as an
+  **immutable context**. The command stays the input; the context holds the data.
+- Load **lazily** what might not be needed, for example because a cache hit makes it unnecessary.
+  That saves requests and time.
 - Steps become simpler, often synchronous and easy to test, and they all work on the same consistent
   snapshot.
 - A pattern that's only a convention erodes. **Enforce it** with architecture tests or analyzers,
