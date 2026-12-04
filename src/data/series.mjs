@@ -183,6 +183,7 @@ export const series = [
 		"posts": [
 			"2026-api-integration-test-base-class",
 			"2026-api-test-patterns-get-post-delete",
+			"2026-test-client-abstraction",
 			"2026-test-first-for-apis",
 			"2026-from-postman-to-csharp-and-back",
 			"2026-testing-against-multiple-environments",
