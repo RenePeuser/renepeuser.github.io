@@ -25,7 +25,8 @@ for the same data several times.
 And that's not only slow. **Every additional fetch can return a different state.** If the data
 changes between the first and the second read, one part of the workflow decides based on the old
 version and another part based on the new one, within the same request. Collecting the data once
-gives the whole workflow a single, consistent snapshot.
+gives the whole workflow a single, consistent snapshot. In one sentence: **fetch the state once,
+then process exactly that state.**
 
 ## The problem: every service is "self-sufficient"
 
@@ -394,6 +395,8 @@ You can't improve what you don't count. Two cheap ways to keep this under contro
   service boundaries.
 - Gather the information the processing needs **once**, validate it **once**, and pass it along as an
   **immutable context**. The command stays the input; the context holds the data.
+- **Fetch the state once, process exactly that state.** Every extra fetch can return a different
+  state, and then parts of one workflow decide based on different versions of the same data.
 - Load **lazily** what might not be needed, for example because a cache hit makes it unnecessary.
   That saves requests and time.
 - Steps become simpler, often synchronous and easy to test, and they all work on the same consistent
