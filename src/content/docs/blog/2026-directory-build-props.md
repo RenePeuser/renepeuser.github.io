@@ -1,6 +1,7 @@
 ---
 title: Directory.Build.props — stop copying the same ten lines into every project
 date: 2026-11-23
+lastUpdated: 2026-12-04
 authors: rene
 tags: [dotnet, tooling, code-quality]
 excerpt: Thirty project files, each with its own idea of the target framework, nullable setting and warning level. How Directory.Build.props gives a solution one baseline, what belongs in it, what belongs in Directory.Build.targets, and the traps that make settings silently not apply.
@@ -242,7 +243,11 @@ in the projects that aren't ready yet.
 ## Enforce it
 
 `Directory.Build.props` defines the baseline, but nothing stops a project from overriding it. If some
-properties are non-negotiable, check that no project redefines them:
+properties are non-negotiable, check that no project redefines them.
+
+### The simple version: a plain test
+
+A few lines of LINQ over the project files are enough to get started:
 
 ```csharp
 [TestMethod]
@@ -261,6 +266,65 @@ public void Projects_do_not_redefine_central_build_properties()
         $"These settings belong in Directory.Build.props: {string.Join(", ", offenders)}");
 }
 ```
+
+That works, and it's a fine first step. What it doesn't give you is an ID, a reason or a proper
+report. A failing test says "these settings belong in Directory.Build.props" and leaves the rest to
+whoever reads it.
+
+### The prettier version: a rule on the Code Rule Engine
+
+With the Code Rule Engine from
+[Self-defending codebases](/blog/2026-self-defending-codebases/), the same check becomes a rule with
+an ID, a title, a *why* and a *how to fix*. Rules about C# code implement `ICodeRule` and get a
+`CodeContext`. Rules about the solution and its projects implement `ISolutionRule` and get a
+`SolutionContext` with every parsed project, including its csproj as XML:
+
+```csharp
+public sealed class CentralBuildPropertiesMustNotBeRedefined : ISolutionRule
+{
+    private static readonly ImmutableHashSet<string> CentralProperties =
+        ["TargetFramework", "Nullable", "LangVersion", "TreatWarningsAsErrors"];
+
+    public string Id => "PROJECTS_RULE_002";
+
+    public string Title => "Projects must not redefine central build properties";
+
+    public string Why => "These settings are team decisions and live in Directory.Build.props. " +
+                         "A copy in a single .csproj silently overrides the baseline, and the projects drift apart again.";
+
+    public string HowToFix => "Remove the property from the .csproj. It is inherited from Directory.Build.props.";
+
+    public ImmutableList<string> Tags => ["Build"];
+
+    public IEnumerable<Finding> Evaluate(SolutionContext context)
+    {
+        return from project in context.Solution.Projects
+               from element in project.Document.Descendants()
+               where CentralProperties.Contains(element.Name.LocalName)
+               select new Finding
+               {
+                   What = $"{project.Name}: <{element.Name.LocalName}>",
+                   Where = project.FileInfo,
+                   HowToFix = $"Remove <{element.Name.LocalName}> from '{project.FileInfo.Name}'.",
+                   Details = [("Property", element.ToString())]
+               };
+    }
+}
+```
+
+Registering it is one line in the rule pack:
+
+```csharp
+rules.Add<CentralBuildPropertiesMustNotBeRedefined>();
+```
+
+The engine generates a test for the rule, parses the solution once for all rules and prints every
+finding with the project, the offending line and the fix. The rule also travels: put it into a rule
+pack, and every repository that uses the pack gets the same check without copying a test. More about
+the engine, rule packs and how to test the rules themselves is in
+[Self-defending codebases](/blog/2026-self-defending-codebases/).
+
+### Check what a project actually gets
 
 To see what a project *actually* ends up with after all imports, ask MSBuild instead of guessing:
 
@@ -283,4 +347,6 @@ discussion in about a minute.
 - Nested props files **replace** the parent unless you import it explicitly.
 - Watch out for Dockerfiles that don't copy the props files, projects that override the baseline and
   list properties that get overwritten.
-- **Enforce** the non-negotiable properties with a test and use `-getProperty` / `-preprocess` to debug.
+- **Enforce** the non-negotiable properties: start with a plain test, or write an `ISolutionRule` for
+  the [Code Rule Engine](/blog/2026-self-defending-codebases/). Use `-getProperty` / `-preprocess` to
+  debug.
