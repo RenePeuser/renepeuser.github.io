@@ -323,7 +323,8 @@ export const series = [
 			"2026-mstest-sdk-api-tests-in-one-line",
 			"2026-mstest-sdk-failures-that-explain-themselves",
 			"2026-mstest-sdk-fluent-api-and-analyzers",
-			"2026-mstest-sdk-vs-hand-written-tests"
+			"2026-mstest-sdk-vs-hand-written-tests",
+			"2026-ship-the-ai-skill-inside-your-nuget-package"
 		]
 	},
 	{
