@@ -1,7 +1,6 @@
 ---
 title: "You ship a NuGet package. Why not ship the agent skill with it?"
 date: 2026-12-09
-draft: true
 authors: rene
 tags: [dotnet, nuget, ai, claude-code, testing]
 excerpt: "Many SDK authors already ship Roslyn analyzers and CodeRules through NuGet. The same package can carry the instructions a coding agent needs before it writes its first test. Here’s how I do it for my ASP.NET Core test SDK."
