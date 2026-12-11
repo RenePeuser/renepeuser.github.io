@@ -1,7 +1,6 @@
 ---
 title: "Stop writing instructions, start writing rules"
 date: 2026-12-11
-draft: true
 authors: rene
 tags: [ai, coding-agents, testing, roslyn, dotnet, claude-code]
 excerpt: "A new paper argues that the better the model, the less harness it needs. If the harness gets thinner, who guards the result? A hypothesis about CodeRules, skills and why the smarter the agent, the more the codebase has to defend itself."
