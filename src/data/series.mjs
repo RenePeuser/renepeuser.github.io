@@ -359,7 +359,8 @@ export const series = [
 			"2021-aspnetcore-simple-mstest-sdk",
 			"2024-clientgenerator-runjit-rulejit",
 			"2026-self-defending-codebases",
-			"2026-stop-writing-instructions-start-writing-rules"
+			"2026-stop-writing-instructions-start-writing-rules",
+			"2026-the-next-programming-language-is-not-for-you"
 		]
 	}
 ];
