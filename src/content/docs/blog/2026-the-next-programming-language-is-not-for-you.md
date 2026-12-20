@@ -303,6 +303,8 @@ Sounds pretty great, doesn't it? 😁
 
 ## It's 2 a.m. Production is down 🔥
 
+![A tired developer in front of red production dashboards at 2 a.m., while five AI agents hover above him arguing. Caption: AI writes your code. Who fixes it at 2 a.m.?](/images/blog/rattle/who-fixes-it-at-2-am.png)
+
 Now let me argue against my own vision.
 
 The phone rings. A critical production system is down. Thousands of customers are affected, and every minute costs money. You open the repository.
